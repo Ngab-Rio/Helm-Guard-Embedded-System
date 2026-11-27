@@ -4,6 +4,7 @@
 #include "drivers/buzzer/buzzer.h"
 #include "geofences/geofence.h"
 #include "communications/api/api.h"
+#include "identity/device_identity.h"
 
 constexpr unsigned long LOCATION_INTERVAL = 30000;
 constexpr unsigned long STATUS_INTERVAL = 1000;
@@ -14,6 +15,21 @@ bool firstLocationSend = true;
 
 void setup() {
     Serial.begin(115200);
+    delay(1000);
+
+    Serial.println("\n[BOOT] HelmGuard starting...");
+    Serial.println("[BOOT] Initializing device identity...");
+
+    if (!DeviceIdentity::begin()) {
+        Serial.println("[FATAL] Device identity initialization failed");
+        return;
+    }
+
+    Serial.println("[BOOT] Device identity initialized");
+    Serial.print("[IDENTITY] UID: ");
+    Serial.println(DeviceIdentity::getUID());
+
+    // Inisialisasi modul lainnya...
 
     buzzerBegin();
     gpsHasBegin();
@@ -21,7 +37,6 @@ void setup() {
     apiBegin();
 
     Serial.println("HelmGuard started");
-    Serial.println("Waiting for GPS fix...");
 }
 
 void loop() {
