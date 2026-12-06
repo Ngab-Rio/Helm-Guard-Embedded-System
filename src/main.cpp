@@ -59,11 +59,12 @@ void setup() {
     }
 
     // -7.7644375,110.3587146
+    // -7.763794,110.358845
     // Temporary geofence configuration for testing
     geofenceSetConfig(
-        -7.7644375,   // Latitude
-        110.3587146, // Longitude
-        30.0,      // Radius in meters
+        -7.763794,   // Latitude
+        110.358845, // Longitude
+        10.0,      // Radius in meters
         true       // Enabled
     );
 
