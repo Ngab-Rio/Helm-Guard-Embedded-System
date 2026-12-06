@@ -7,5 +7,4 @@ namespace DeviceIdentity {
     String getUID();
 
     bool isInitialized();
-
 }

@@ -6,6 +6,8 @@
 #include "config/app_config.h"
 #include "communications/json/json.h"
 #include "drivers/gps/gps.h"
+#include "identity/device_identity.h"
+
 
 void apiBegin()
 {
@@ -26,7 +28,9 @@ bool apiSendLocation()
         return false;
     }
 
-    String payload = gpsGetJson(HELM_GUARD_DEVICE_ID);
+    String deviceUid = DeviceIdentity::getUID();
+
+    String payload = gpsGetJson(deviceUid.c_str());
 
     HTTPClient http;
     http.setTimeout(HELM_GUARD_HTTP_TIMEOUT_MS);
