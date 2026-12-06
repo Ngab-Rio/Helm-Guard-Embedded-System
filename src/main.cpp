@@ -5,13 +5,16 @@
 #include "geofences/geofence.h"
 #include "communications/api/api.h"
 #include "identity/device_identity.h"
+#include "config/device_config.h"
 
 constexpr unsigned long LOCATION_INTERVAL = 30000;
 constexpr unsigned long STATUS_INTERVAL = 1000;
 
 unsigned long lastLocationSend = 0;
 unsigned long lastStatusPrint = 0;
+
 bool firstLocationSend = true;
+bool systemReady = false;
 
 void setup() {
     Serial.begin(115200);
@@ -25,44 +28,91 @@ void setup() {
         return;
     }
 
+    if (!deviceConfigBegin()) {
+        Serial.println("[FATAL] Device configuration failed");
+        return;
+    }
+
+    DeviceConfig config = deviceConfigGet();
+
+    Serial.println("[BOOT] Device configuration loaded");
+
     Serial.println("[BOOT] Device identity initialized");
     Serial.print("[IDENTITY] UID: ");
     Serial.println(DeviceIdentity::getUID());
 
-    // Inisialisasi modul lainnya...
-
+    // Initialize modules
     buzzerBegin();
     gpsHasBegin();
+
     geofenceBegin();
+
+    if (config.geofenceConfigured) {
+        geofenceSetConfig(
+            config.latitude,
+            config.longitude,
+            config.radiusMeters,
+            config.geofenceEnabled
+        );
+    } else {
+        Serial.println("[BOOT] Geofence not configured");
+    }
+
+    // -7.7644375,110.3587146
+    // -7.763794,110.358845
+    // Temporary geofence configuration for testing
+    geofenceSetConfig(
+        -7.763794,   // Latitude
+        110.358845, // Longitude
+        10.0,      // Radius in meters
+        true       // Enabled
+    );
+
     apiBegin();
 
-    Serial.println("HelmGuard started");
+    systemReady = true;
+
+    Serial.println("[BOOT] HelmGuard started successfully");
 }
 
 void loop() {
+    if (!systemReady) {
+        return;
+    }
+
+    // Update GPS data
     gpsHasUpdate();
 
     bool gpsFix = gpsHasFix();
     bool outsideGeofence = false;
 
-    if (gpsFix) {
+    // Check geofence only when GPS and configuration are ready
+    if (gpsFix &&
+        geofenceIsInitialized() &&
+        geofenceIsEnabled()) {
+
         outsideGeofence = geofenceUpdate(
             gpsGetLatitude(),
             gpsGetLongitude()
         );
     }
 
+    // Update buzzer
     buzzerUpdate(gpsFix, outsideGeofence);
 
     unsigned long now = millis();
 
+    // Print device status
     if (now - lastStatusPrint >= STATUS_INTERVAL) {
         lastStatusPrint = now;
 
+        Serial.println("=============================");
+
         if (!gpsFix) {
-            Serial.println("GPS: NO FIX | Buzzer: INTERMITTENT");
+            Serial.println("GPS: NO FIX");
+            Serial.println("Geofence: WAITING FOR GPS");
+            Serial.println("Buzzer: OFF");
         } else {
-            Serial.println("=============================");
             Serial.print("Latitude: ");
             Serial.println(gpsGetLatitude(), 6);
 
@@ -72,14 +122,25 @@ void loop() {
             Serial.print("Satellites: ");
             Serial.println(gpsGetSatellites());
 
-            Serial.print("Distance: ");
-            Serial.print(geofenceGetDistanceMeters(), 2);
-            Serial.println(" m");
-
             Serial.print("Geofence: ");
-            Serial.println(
-                outsideGeofence ? "OUTSIDE" : "INSIDE"
-            );
+
+            if (!geofenceIsInitialized()) {
+                Serial.println("NOT CONFIGURED");
+            } else if (!geofenceIsEnabled()) {
+                Serial.println("DISABLED");
+            } else {
+                Serial.println(
+                    outsideGeofence ? "OUTSIDE" : "INSIDE"
+                );
+
+                Serial.print("Distance: ");
+                Serial.print(geofenceGetDistanceMeters(), 2);
+                Serial.println(" m");
+
+                Serial.print("Radius: ");
+                Serial.print(geofenceGetRadiusMeters(), 2);
+                Serial.println(" m");
+            }
 
             Serial.print("Buzzer: ");
             Serial.println(
@@ -88,6 +149,7 @@ void loop() {
         }
     }
 
+    // Send GPS location to backend
     if (gpsFix &&
         (firstLocationSend ||
          now - lastLocationSend >= LOCATION_INTERVAL)) {
@@ -96,9 +158,9 @@ void loop() {
         lastLocationSend = now;
 
         if (apiSendLocation()) {
-            Serial.println("Location sent successfully");
+            Serial.println("[API] Location sent successfully");
         } else {
-            Serial.println("Failed to send location");
+            Serial.println("[API] Failed to send location");
         }
     }
 

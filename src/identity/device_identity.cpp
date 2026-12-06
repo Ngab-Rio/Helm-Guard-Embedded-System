@@ -4,13 +4,16 @@
 #include <esp_system.h>
 #include <cstring>
 
+#include "config/app_config.h"
+
 namespace {
 
     Preferences preferences;
 
     constexpr char NVS_NAMESPACE[] = "device";
     constexpr char NVS_KEY_UID[] = "device_uid";
-    constexpr char UID_PREFIX[] = "DV-";
+    constexpr char UID_PREFIX[] = "HG-";
+    constexpr size_t UID_MAX_LENGTH = 64;
 
     String deviceUID;
     bool initialized = false;
@@ -49,6 +52,25 @@ namespace {
         return String(UID_PREFIX) + String(buffer);
     }
 
+    bool isValidUid(const String& uid) {
+        if (uid.isEmpty() || uid.length() > UID_MAX_LENGTH) {
+            return false;
+        }
+
+        for (size_t i = 0; i < uid.length(); ++i) {
+            const char character = uid[i];
+
+            if (character < 0x20 || character > 0x7E) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool saveUid(const String& uid) {
+        return preferences.putString(NVS_KEY_UID, uid) == uid.length();
+    }
 }
 
 namespace DeviceIdentity {
@@ -63,20 +85,53 @@ namespace DeviceIdentity {
             return false;
         }
 
-        deviceUID = preferences.getString(NVS_KEY_UID, "");
+        const String storedUid = preferences.getString(NVS_KEY_UID, "");
 
-        if (deviceUID.isEmpty()) {
-            Serial.println("[IDENTITY] No UID found. Generating new UID...");
+        String provisionedUid = HELM_GUARD_DEVICE_UID;
+
+        if (!provisionedUid.isEmpty() && !isValidUid(provisionedUid)) {
+            Serial.println(
+                "[IDENTITY] Invalid pre-provisioned UID, ignoring"
+            );
+
+            provisionedUid = "";
+        }
+
+        if (!provisionedUid.isEmpty()) {
+            deviceUID = provisionedUid;
+
+            if (storedUid != provisionedUid) {
+                Serial.println(
+                    storedUid.isEmpty()
+                        ? "[IDENTITY] Saving pre-provisioned UID"
+                        : "[IDENTITY] Replacing stored UID with "
+                          "pre-provisioned UID"
+                );
+
+                if (!saveUid(deviceUID)) {
+                    Serial.println("[IDENTITY] Failed to save UID");
+
+                    deviceUID = "";
+                    preferences.end();
+
+                    return false;
+                }
+            } else {
+                Serial.println(
+                    "[IDENTITY] Pre-provisioned UID already stored"
+                );
+            }
+        } else if (storedUid.isEmpty()) {
+            Serial.println(
+                "[IDENTITY] No UID found. Generating new UID..."
+            );
 
             deviceUID = generateUUID();
 
-            size_t written = preferences.putString(
-                NVS_KEY_UID,
-                deviceUID
-            );
-
-            if (written == 0) {
-                Serial.println("[IDENTITY] Failed to save UID");
+            if (!isValidUid(deviceUID) || !saveUid(deviceUID)) {
+                Serial.println(
+                    "[IDENTITY] Failed to save generated UID"
+                );
 
                 deviceUID = "";
                 preferences.end();
@@ -86,6 +141,8 @@ namespace DeviceIdentity {
 
             Serial.println("[IDENTITY] New UID generated and saved");
         } else {
+            deviceUID = storedUid;
+
             Serial.println("[IDENTITY] Existing UID loaded from NVS");
         }
 
@@ -106,6 +163,7 @@ namespace DeviceIdentity {
         }
         return deviceUID;
     }
+
     bool isInitialized() {
         return initialized;
     }
