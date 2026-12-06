@@ -58,10 +58,11 @@ void setup() {
         Serial.println("[BOOT] Geofence not configured");
     }
 
+    // -7.7644375,110.3587146
     // Temporary geofence configuration for testing
     geofenceSetConfig(
-        37.7749,   // Latitude
-        -122.4194, // Longitude
+        -7.7644375,   // Latitude
+        110.3587146, // Longitude
         30.0,      // Radius in meters
         true       // Enabled
     );

@@ -2,7 +2,7 @@
 #include <ArduinoJson.h>
 #include <math.h>
 
-#include "commands.h"
+#include "command.h"
 
 #include "config/device_config.h"
 #include "identity/device_identity.h"

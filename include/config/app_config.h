@@ -17,6 +17,12 @@
 #define HELM_GUARD_API_URL "http://127.0.0.1:3000/api/locations"
 #endif
 
+#ifndef HELM_GUARD_DEVICE_UID
+// UID yang sudah tercetak pada QR perangkat.
+// Set ke "" agar firmware membuat UID baru secara otomatis saat boot pertama.
+#define HELM_GUARD_DEVICE_UID "HG-009678AC-9700-4F4F-A0C6-C8E6C2A65F3E"
+#endif
+
 #ifndef HELM_GUARD_DEVICE_ID
 #define HELM_GUARD_DEVICE_ID "HG-001"
 #endif
