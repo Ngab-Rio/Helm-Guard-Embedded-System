@@ -6,6 +6,7 @@
 #include "communications/api/api.h"
 #include "identity/device_identity.h"
 #include "config/device_config.h"
+#include "config/app_config.h"
 
 constexpr unsigned long LOCATION_INTERVAL = 30000;
 constexpr unsigned long STATUS_INTERVAL = 1000;
@@ -55,18 +56,14 @@ void setup() {
             config.geofenceEnabled
         );
     } else {
-        Serial.println("[BOOT] Geofence not configured");
+        Serial.println("[BOOT] Geofence not configured (menunggu pairing di aplikasi)");
     }
 
-    // -7.7644375,110.3587146
-    // -7.763794,110.358845
-    // Temporary geofence configuration for testing
-    geofenceSetConfig(
-        -7.763794,   // Latitude
-        110.358845, // Longitude
-        10.0,      // Radius in meters
-        true       // Enabled
-    );
+    buzzerSetEnabled(config.alarmEnabled);
+
+    if (HELM_GUARD_DEMO_FALLBACK) {
+        Serial.println("[BOOT] MODE DEMO aktif: koordinat simulasi dikirim saat GPS belum fix");
+    }
 
     apiBegin();
 
@@ -149,8 +146,10 @@ void loop() {
         }
     }
 
-    // Send GPS location to backend
-    if (gpsFix &&
+    // Send GPS location to backend (atau koordinat simulasi di MODE DEMO)
+    const bool canSend = gpsFix || HELM_GUARD_DEMO_FALLBACK;
+
+    if (canSend &&
         (firstLocationSend ||
          now - lastLocationSend >= LOCATION_INTERVAL)) {
 
