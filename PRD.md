@@ -2,10 +2,15 @@
 
 ## Embedded System Specification
 
-**Version:** 0.1
+**Version:** 0.2 — Current Firmware
 **Platform:** ESP32
+**Framework:** Arduino (PlatformIO)
 **Domain:** Embedded System / IoT
-**Project:** Helm Guard — Smart Helmet Emergency System
+**Project:** Helm Guard — Smart Helmet Monitoring
+
+> Dokumen ini mencerminkan firmware yang benar-benar tersedia di repository.
+> Fitur yang belum diimplementasikan dipisahkan secara eksplisit pada bagian
+> **Known Limitations** dan **Development Roadmap**.
 
 ---
 
@@ -13,348 +18,375 @@
 
 ## 1.1 Purpose
 
-Helm Guard adalah sistem embedded yang dipasang pada helm untuk membantu mendeteksi kondisi darurat saat digunakan berkendara.
+Helm Guard adalah perangkat embedded berbasis ESP32 yang dipasang pada helm.
+Firmware saat ini berfokus pada:
 
-Sistem memiliki dua mekanisme utama untuk mendeteksi keadaan darurat:
+* pembacaan lokasi GPS;
+* penentuan apakah perangkat berada di dalam atau di luar geofence;
+* peringatan lokal menggunakan buzzer;
+* identitas perangkat yang persisten;
+* penyimpanan konfigurasi perangkat di NVS;
+* pengiriman lokasi ke backend melalui WiFi dan HTTP;
+* penanganan command konfigurasi (handler sudah ada, transport belum
+  terintegrasi).
 
-1. **Automatic Crash Detection** menggunakan MPU6050.
-2. **Manual SOS Trigger** menggunakan tombol SOS.
+## 1.2 Implemented Capabilities
 
-Ketika kondisi darurat terdeteksi, ESP32 bertugas:
-
-* menentukan jenis kejadian;
-* memperoleh lokasi dari GPS;
-* memberikan peringatan lokal menggunakan buzzer;
-* membentuk data event;
-* mengirimkan data ke backend melalui koneksi Internet.
-
-## 1.2 Core Concept
-
-```text
-MPU6050  → WHAT HAPPENED?
-GPS      → WHERE?
-SOS      → USER NEEDS HELP
-ESP32    → WHAT SHOULD THE SYSTEM DO?
-Buzzer   → LOCAL FEEDBACK
-API      → WHERE SHOULD THE DATA GO?
-```
+| Fitur | Status | Modul |
+| ----- | ------ | ----- |
+| GPS parsing | Implemented | `src/drivers/gps` |
+| Deteksi GPS fix | Implemented | `src/drivers/gps` |
+| Geofence haversine | Implemented | `src/geofences` |
+| Buzzer lokal | Implemented | `src/drivers/buzzer` |
+| Device identity | Implemented | `src/identity` |
+| Konfigurasi NVS | Implemented | `src/config` |
+| WiFi STA | Implemented | `src/communications/wifi` |
+| JSON payload lokasi | Implemented | `src/communications/json` |
+| HTTP POST lokasi | Implemented | `src/communications/api` |
+| Command handler | Implemented, belum dipanggil | `src/communications/commands` |
+| MPU6050 / IMU | Tidak ada | — |
+| SOS button | Tidak ada | — |
+| Crash detection | Tidak ada | — |
+| Emergency state machine | Tidak ada | — |
 
 ## 1.3 Main System Flow
 
+Alur firmware saat ini:
+
 ```text
-                    HELM GUARD DEVICE
-                           │
-          ┌────────────────┼────────────────┐
-          │                │                │
-          ▼                ▼                ▼
-         GPS            MPU6050        SOS Button
-          │                │                │
-          └────────────────┼────────────────┘
-                           ▼
-                         ESP32
-                           │
-                ┌──────────┴──────────┐
-                │                     │
-                ▼                     ▼
-           Local Alert           WiFi / Internet
-                │                     │
-                ▼                     ▼
-             Buzzer                   API
-                                      │
-                                      ▼
-                                   Backend
+GPS Module
+    │ NMEA
+    ▼
+ESP32 UART2
+    │
+    ▼
+TinyGPSPlus
+    │
+    ├──────────────► Status GPS (fix / no fix)
+    │
+    ▼
+Geofence Check
+    │
+    ▼
+Buzzer
+    │
+    └──────────────► Local alert
+
+ESP32
+    │
+    ▼
+WiFi
+    │
+    ▼
+HTTP POST /api/locations
+    │
+    ▼
+Backend
 ```
+
+Tidak ada pembacaan MPU6050, tombol SOS, crash detection, atau emergency
+state machine pada firmware saat ini.
 
 ---
 
 # 2. Hardware Architecture
 
-ESP32 menjadi pusat kendali seluruh perangkat.
+## 2.1 Current Hardware
 
-```text
-                         ESP32
-                           │
-       ┌───────────────────┼───────────────────┐
-       │                   │                   │
-      UART                I2C                GPIO
-       │                   │                   │
-       ▼                   ▼             ┌─────┴─────┐
-      GPS                MPU6050         SOS        Buzzer
-```
+| Component | Role | Status |
+| --------- | ---- | ------ |
+| ESP32 Dev Module | Main controller | Digunakan |
+| GPS Module | Location tracking | Digunakan |
+| Buzzer | Local alert | Digunakan |
+| WiFi (internal ESP32) | Komunikasi backend | Digunakan |
 
-## 2.1 Controller
+Komponen berikut **belum** digunakan oleh firmware:
 
-ESP32 bertanggung jawab terhadap:
-
-* membaca sensor;
-* memproses data;
-* menjalankan crash detection;
-* membaca tombol SOS;
-* mengendalikan buzzer;
-* mengelola koneksi WiFi;
-* membentuk JSON;
-* mengirim data ke API;
-* mengelola state perangkat.
+* MPU6050 / IMU;
+* SOS button;
+* battery monitoring;
+* display;
+* LED indicator;
+* vibration motor;
+* modul cellular.
 
 ## 2.2 Communication Interfaces
 
-| Interface | Device      | Fungsi                              |
-| --------- | ----------- | ----------------------------------- |
-| UART      | GPS         | Menerima data NMEA                  |
-| I2C       | MPU6050     | Membaca accelerometer dan gyroscope |
-| GPIO      | SOS Button  | Input trigger manual                |
-| GPIO      | Buzzer      | Output peringatan                   |
-| WiFi      | Backend API | Komunikasi Internet                 |
+| Interface | Device | Fungsi |
+| --------- | ------ | ------ |
+| UART2 | GPS | Menerima data NMEA |
+| GPIO | Buzzer | Output peringatan lokal |
+| WiFi | Backend API | Komunikasi HTTP |
+| NVS | Internal ESP32 | Menyimpan identity dan config |
 
----
+## 2.3 Optional / Future Hardware
 
-# 3. Hardware Components
+Komponen berikut hanya boleh ditambahkan setelah kode driver dan kebutuhan
+hardware benar-benar tersedia:
 
-## 3.1 Current Hardware
-
-| Component      | Role                     | Status              |
-| -------------- | ------------------------ | ------------------- |
-| ESP32          | Main controller          | Available           |
-| GPS Module     | Location tracking        | Available           |
-| MPU6050        | Motion / crash detection | Available           |
-| SOS Button     | Manual emergency trigger | Planned             |
-| Buzzer         | Local alert              | Planned / available |
-| Battery System | Power source             | Planned             |
-
-## 3.2 Optional Hardware
-
-Komponen berikut dapat ditambahkan pada tahap selanjutnya:
-
-* OLED display;
-* LED indicator;
+* MPU6050 untuk crash detection;
+* SOS button;
 * battery voltage monitor;
-* vibration motor;
-* dedicated charging circuit;
-* cellular/GSM/LTE module.
-
-Komponen optional tidak menjadi bagian MVP sebelum kebutuhan dan hardware final ditentukan.
+* OLED / LED indicator;
+* modul GSM/LTE.
 
 ---
 
-# 4. Pin & Interface Mapping
+# 3. Pin & Interface Mapping
 
-Pin mapping menjadi sumber konfigurasi hardware utama firmware.
+Sumber konfigurasi pin: `include/config/pins.h`.
 
-## 4.1 GPS
+## 3.1 GPS
 
-Konfigurasi yang digunakan pada tahap awal:
+| GPS | ESP32 |
+| --- | ----- |
+| TX | GPIO 17 |
+| RX | GPIO 18 |
+| GND | GND |
+| VCC | Sesuai modul |
 
-| GPS | ESP32                  |
-| --- | ---------------------- |
-| TX  | GPIO 17                |
-| RX  | GPIO 18                |
-| GND | GND                    |
-| VCC | Sesuai kebutuhan modul |
-
-Interface:
+Konfigurasi firmware:
 
 ```text
-ESP32 UART2
-Baud Rate: 9600
+HardwareSerial UART2
+Baud rate: 9600
+Format: SERIAL_8N1
+ESP32 RX: GPIO 17
+ESP32 TX: GPIO 18
 ```
 
-Data utama yang diterima:
+## 3.2 Buzzer
 
-```text
-NMEA
-```
+| Buzzer | ESP32 |
+| ------ | ----- |
+| Signal | GPIO 4 |
+| GND | GND |
 
-## 4.2 MPU6050
+Buzzer dikendalikan sebagai output digital (`HIGH` / `LOW`).
 
-Konfigurasi I2C:
+## 3.3 MPU6050
 
-| MPU6050 | ESP32                  |
-| ------- | ---------------------- |
-| SDA     | GPIO 21                |
-| SCL     | GPIO 22                |
-| GND     | GND                    |
-| VCC     | Sesuai kebutuhan modul |
+Tidak ada pin, driver, atau library MPU6050 di firmware saat ini.
 
-## 4.3 SOS Button
+## 3.4 SOS Button
 
-Pin akan ditentukan setelah pemasangan hardware final.
-
-Konsep:
-
-```text
-Button
-   │
-   ▼
-ESP32 GPIO
-```
-
-## 4.4 Buzzer
-
-Pin akan ditentukan berdasarkan konfigurasi hardware final.
-
-Konsep:
-
-```text
-ESP32 GPIO
-   │
-   ▼
-Buzzer
-```
+Tidak ada pin atau driver SOS button di firmware saat ini.
 
 ---
 
-# 5. Firmware Architecture
+# 4. Firmware Architecture
 
-Firmware menggunakan pendekatan modular dan layered architecture.
+## 4.1 Struktur Aktual
 
 ```text
 src/
 ├── main.cpp
-│
-├── app/
-│   ├── app.cpp
-│   ├── app.h
-│   ├── state_machine.cpp
-│   └── state_machine.h
-│
+├── config/
+│   ├── device_config.cpp
+│   └── device_config.h
 ├── drivers/
 │   ├── gps/
-│   ├── imu/
-│   ├── button/
+│   │   ├── gps.cpp
+│   │   └── gps.h
 │   └── buzzer/
-│
-├── services/
-│   ├── crash_detection/
-│   └── emergency/
-│
-├── communication/
-│   ├── wifi/
-│   ├── json/
-│   └── api/
-│
-└── system/
-    ├── logger/
-    └── time/
+│       ├── buzzer.cpp
+│       └── buzzer.h
+├── geofences/
+│   ├── geofence.cpp
+│   └── geofence.h
+├── identity/
+│   ├── device_identity.cpp
+│   └── device_identity.h
+└── communications/
+    ├── wifi/
+    ├── json/
+    ├── api/
+    └── commands/
 ```
 
-## 5.1 Layer
-
-### Driver Layer
-
-Berkomunikasi langsung dengan hardware.
+Konfigurasi tambahan:
 
 ```text
-GPS
-MPU6050
-Button
-Buzzer
+include/config/
+├── app_config.h
+├── pins.h
+└── secrets.h.example
 ```
 
-### Service Layer
+## 4.2 Layer
 
-Mengolah data dan menjalankan logic sistem.
+| Layer | Isi |
+| ----- | --- |
+| Driver | GPS, buzzer |
+| Domain / Service | Geofence, identity, device config |
+| Communication | WiFi, JSON, HTTP API, command handler |
+| Application | `main.cpp` |
 
-```text
-Crash Detection
-Emergency Manager
-Location Service
-```
+## 4.3 Main Entry Point
 
-### Communication Layer
-
-Menangani komunikasi keluar perangkat.
-
-```text
-WiFi
-JSON
-HTTP API
-```
-
-### Application Layer
-
-Mengatur keseluruhan perilaku perangkat.
-
-```text
-NORMAL
-WARNING
-EMERGENCY
-OFFLINE
-```
-
-## 5.2 Main Entry Point
-
-`main.cpp` diusahakan hanya menjadi entry point:
+`main.cpp` saat ini menjalankan lifecycle berikut:
 
 ```cpp
-void setup()
-{
-    appInit();
+void setup() {
+    // Serial, identity, config, drivers, geofence, API
 }
 
-void loop()
-{
-    appUpdate();
+void loop() {
+    // GPS update, geofence, buzzer, status, API send
 }
 ```
 
-Detail hardware dan business logic tidak ditempatkan langsung di `main.cpp`.
+Belum ada `appInit()` / `appUpdate()` atau state machine terpisah.
+
+## 4.4 Boot Sequence
+
+```text
+Serial init
+   ↓
+DeviceIdentity::begin()
+   ↓
+deviceConfigBegin()
+   ↓
+buzzerBegin()
+   ↓
+gpsHasBegin()
+   ↓
+geofenceBegin()
+   ↓
+Apply geofence config (jika tersedia)
+   ↓
+apiBegin() → wifiBegin()
+   ↓
+systemReady = true
+```
+
+Jika identity atau konfigurasi gagal, `setup()` berhenti dan `loop()` tidak
+menjalankan proses utama.
+
+## 4.5 Runtime Loop
+
+Setiap iterasi:
+
+1. Membaca data GPS yang tersedia dari UART.
+2. Mengecek GPS fix.
+3. Jika fix dan geofence aktif, menghitung jarak ke pusat geofence.
+4. Meng-update buzzer.
+5. Mencetak status ke Serial setiap 1 detik.
+6. Mengirim lokasi ke API setiap 30 detik saat GPS fix.
+
+Loop memakai `delay(2)` di akhir iterasi.
 
 ---
 
-# 6. Sensor & Actuator Specification
+# 5. Device Identity
 
-## 6.1 Sensors / Inputs
+## 5.1 Tujuan
 
-### GPS
+Setiap perangkat memiliki UID yang digunakan pada payload API dan validasi
+command.
 
-Menghasilkan:
+## 5.2 Implementasi
 
-* latitude;
-* longitude;
-* speed;
-* altitude;
-* timestamp;
-* satellites;
-* HDOP;
-* fix status.
+* UID disimpan di NVS namespace `device`, key `device_uid`.
+* Format UID hasil generate: `HG-` + UUID v4.
+* UUID dibuat dengan `esp_random()`.
+* UID dapat ditentukan terlebih dahulu melalui
+  `HELM_GUARD_DEVICE_UID` di `include/config/app_config.h` atau
+  `include/config/secrets.h`.
+* Jika UID pre-provisioned diisi dan berbeda dengan UID di NVS, firmware akan
+  mengganti UID tersimpan saat boot.
+* Jika UID pre-provisioned kosong, firmware membuat UID baru saat pertama kali
+  boot.
+* UID divalidasi: tidak kosong, maksimal 64 karakter, dan hanya karakter
+  printable ASCII.
 
-### MPU6050
+## 5.3 Penggunaan
 
-Menghasilkan:
+UID dipakai oleh:
 
-* accelerometer X/Y/Z;
-* gyroscope X/Y/Z.
+* payload lokasi (`device_id`);
+* validasi `device_uid` pada command;
+* ACK command (`device_uid`).
 
-### SOS Button
+## 5.4 Batasan
 
-Menghasilkan:
+* UID tidak terikat ke hardware MAC.
+* Jika NVS dihapus, UID dapat berubah kecuali pre-provisioned UID diisi.
+* Belum ada mekanisme reset identity dari firmware.
 
-```text
-PRESSED
-RELEASED
+---
+
+# 6. Device Configuration
+
+## 6.1 Struktur
+
+```cpp
+struct DeviceConfig {
+    double latitude;
+    double longitude;
+    double radiusMeters;
+
+    bool geofenceConfigured;
+    bool geofenceEnabled;
+    bool alarmEnabled;
+    bool trackingEnabled;
+};
 ```
 
-## 6.2 Actuator
+## 6.2 Penyimpanan NVS
 
-### Buzzer
+Namespace: `helmguard`.
 
-Memberikan feedback kepada pengguna.
+| Key | Tipe | Arti |
+| --- | ---- | ---- |
+| `configured` | bool | Penanda konfigurasi lengkap |
+| `latitude` | double | Latitude pusat geofence |
+| `longitude` | double | Longitude pusat geofence |
+| `radius` | double | Radius geofence (meter) |
+| `gf_configured` | bool | Geofence sudah pernah dikonfigurasi |
+| `geofence` | bool | Geofence aktif |
+| `alarm` | bool | Alarm/buzzer aktif |
+| `tracking` | bool | Tracking lokasi aktif |
 
-Contoh kondisi:
+Default:
 
 ```text
-NORMAL
-    → OFF
-
-GPS SEARCHING
-    → Status pattern
-
-CRASH CANDIDATE
-    → Warning pattern
-
-EMERGENCY
-    → Emergency pattern
+latitude          = 0.0
+longitude         = 0.0
+radiusMeters      = 30.0
+geofenceConfigured = false
+geofenceEnabled   = false
+alarmEnabled      = true
+trackingEnabled   = true
 ```
+
+## 6.3 Validasi
+
+`deviceConfigSave()` menolak konfigurasi jika:
+
+* radius bukan bilangan finite;
+* radius <= 0;
+* radius > 100000 meter;
+* geofence sudah dikonfigurasi tetapi latitude/longitude tidak valid atau di
+  luar rentang.
+
+## 6.4 Fungsi
+
+| Fungsi | Kegunaan |
+| ------ | -------- |
+| `deviceConfigBegin()` | Inisialisasi NVS dan load config |
+| `deviceConfigGet()` | Mengambil salinan config |
+| `deviceConfigSave()` | Validasi dan simpan config |
+| `deviceConfigReset()` | Kembalikan config ke default |
+
+## 6.5 Catatan Implementasi
+
+* `trackingEnabled` sudah disimpan, tetapi belum dipakai untuk menghentikan
+  pengiriman lokasi di `main.cpp`.
+* `alarmEnabled` sudah disimpan, tetapi belum diterapkan ke buzzer saat boot.
+* `main.cpp` masih menerapkan geofence uji tetap setelah config dimuat.
+* Penulisan NVS belum atomik penuh: penanda `configured` ditulis `false`
+  sebelum field lain, lalu `true` setelah selesai.
 
 ---
 
@@ -362,411 +394,254 @@ EMERGENCY
 
 ## 7.1 Purpose
 
-GPS digunakan untuk menentukan posisi perangkat.
-
-GPS menjawab:
-
-> Where is the device?
+GPS menentukan posisi perangkat dan status fix.
 
 ## 7.2 Data Flow
 
 ```text
 GPS Module
-    │
     │ NMEA
     ▼
-ESP32 UART
+ESP32 UART2 (GPIO 17/18)
     │
     ▼
 TinyGPSPlus
     │
     ▼
-Structured GPS Data
+GPS getter
 ```
 
-## 7.3 GPS Data
+## 7.3 Data yang Tersedia
 
-Data yang digunakan sistem:
+Firmware mengekspos:
 
-```text
-latitude
-longitude
-speed
-altitude
-timestamp
-satellites
-hdop
-gps_fix
+* latitude;
+* longitude;
+* altitude;
+* jumlah satelit;
+* kecepatan (km/h);
+* status fix.
+
+Firmware **tidak** mengekspos timestamp GPS atau HDOP ke layer komunikasi.
+
+## 7.4 Status Fix
+
+```cpp
+gpsHasFix() =
+    gps.location.isValid() &&
+    gps.location.age() < 2000 ms
 ```
 
-## 7.4 GPS Status
+Jika belum fix:
 
-```text
-GPS OFFLINE
-     │
-     ▼
-NO DATA
+* geofence tidak dihitung;
+* buzzer dimatikan;
+* pengiriman lokasi ke API dilewati;
+* status Serial menampilkan `GPS: NO FIX`.
 
-GPS ONLINE
-     │
-     ▼
-SEARCHING
-     │
-     ▼
-VALID FIX
-```
+## 7.5 Transmission Policy
 
-## 7.5 GPS Transmission Policy
+Saat GPS fix, lokasi dikirim:
 
-| Mode      | Interval |
-| --------- | -------: |
-| NORMAL    | 30 detik |
-| WARNING   |  5 detik |
-| EMERGENCY |  2 detik |
+* segera setelah fix pertama;
+* setiap 30 detik berikutnya.
 
-Jika GPS belum mendapatkan fix:
-
-```json
-{
-  "gps_fix": false
-}
-```
-
-Sistem tidak mengirim koordinat palsu seperti:
-
-```text
-0,0
-```
-
-sebagai lokasi valid.
+Tidak ada interval berbeda untuk mode warning/emergency karena mode tersebut
+belum ada di firmware.
 
 ---
 
-# 8. IMU / MPU6050 Subsystem
+# 8. Geofence Subsystem
 
 ## 8.1 Purpose
 
-MPU6050 digunakan untuk mendeteksi perubahan gerakan yang dapat mengindikasikan kecelakaan.
+Geofence menentukan apakah perangkat berada di dalam atau di luar area aman.
 
-MPU6050 menjawab:
-
-> What happened to the device?
-
-## 8.2 Sensor Data
-
-Accelerometer:
+## 8.2 Konfigurasi
 
 ```text
-Ax
-Ay
-Az
+center latitude
+center longitude
+radius (meter)
+enabled
 ```
 
-Gyroscope:
+Radius default: 30 meter.
+
+## 8.3 Perhitungan
+
+Jarak dihitung menggunakan formula haversine:
 
 ```text
-Gx
-Gy
-Gz
+d = 2 × R × atan2(√a, √(1−a))
+
+a = sin²(Δlat/2)
+  + cos(lat1) × cos(lat2) × sin²(Δlon/2)
+
+R = 6.371.000 meter
 ```
 
-## 8.3 Acceleration Magnitude
-
-Sistem dapat menghitung magnitude:
+Status:
 
 ```text
-A = √(Ax² + Ay² + Az²)
+distance <= radius  → INSIDE
+distance >  radius  → OUTSIDE
 ```
 
-Magnitude digunakan sebagai salah satu parameter dalam crash detection.
+`OUTSIDE` memicu buzzer.
 
-## 8.4 Gyroscope
+## 8.4 API Modul
 
-Gyroscope digunakan untuk mendapatkan informasi mengenai perubahan rotasi perangkat.
+| Fungsi | Kegunaan |
+| ------ | -------- |
+| `geofenceBegin()` | Reset state geofence |
+| `geofenceSetConfig()` | Set pusat, radius, dan status aktif |
+| `geofenceSetEnabled()` | Aktifkan/nonaktifkan geofence |
+| `geofenceUpdate()` | Hitung dan kembalikan status outside |
+| `geofenceIsInitialized()` | Cek config tersedia |
+| `geofenceIsEnabled()` | Cek geofence aktif |
+| `geofenceGetDistanceMeters()` | Jarak terakhir |
+| `geofenceGetRadiusMeters()` | Radius aktif |
 
-Data gyro tidak digunakan sendirian untuk menentukan kecelakaan.
+## 8.5 Batasan
+
+* Belum ada hysteresis/debounce di batas radius.
+* `geofenceSetConfig()` hanya memvalidasi radius > 0, tanpa batas atas.
+* `main.cpp` masih menimpa config geofence dengan nilai uji tetap.
+* Belum ada getter untuk koordinat pusat.
 
 ---
 
-# 9. SOS Subsystem
+# 9. Buzzer Subsystem
 
-SOS merupakan mekanisme emergency manual.
+## 9.1 Hardware
 
-## 9.1 Flow
+Buzzer aktif pada GPIO 4, dikendalikan digital.
 
-```text
-SOS Button Pressed
-        │
-        ▼
-ESP32
-        │
-        ▼
-SOS Event
-        │
-        ▼
-Emergency Manager
-        │
-        ▼
-EMERGENCY State
-```
+## 9.2 Perilaku Saat Ini
 
-## 9.2 Event Type
+| Kondisi | Buzzer |
+| ------- | ------ |
+| Alarm disabled | OFF |
+| GPS belum fix | OFF |
+| GPS fix pertama | Beep 200 ms |
+| Di dalam geofence | OFF |
+| Di luar geofence | ON terus-menerus |
 
-```text
-SOS
-```
+## 9.3 Fungsi
 
-SOS berbeda dari automatic crash detection:
+| Fungsi | Kegunaan |
+| ------ | -------- |
+| `buzzerBegin()` | Inisialisasi pin dan state |
+| `buzzerUpdate(gpsFix, outsideGeofence)` | Update output buzzer |
+| `buzzerSetEnabled(bool)` | Enable/disable alarm |
 
-```text
-SOS Button
-    ↓
-SOS Event
-```
+## 9.4 Batasan
 
-sedangkan:
-
-```text
-MPU6050
-    ↓
-Crash Detection
-    ↓
-CRASH Event
-```
-
-Keduanya memiliki tujuan akhir yang sama:
-
-```text
-Emergency Event
-```
+* Belum ada pola warning/emergency seperti konsep awal PRD.
+* Di luar geofence buzzer menyala terus, bukan pola tertentu.
+* `buzzerSetEnabled()` belum dipanggil dengan nilai dari config saat boot.
+* Belum ada kontrol volume atau tone.
 
 ---
 
-# 10. Local Alert System
+# 10. Command Handler
 
-Buzzer digunakan sebagai indikator lokal sehingga pengguna tetap mendapatkan feedback tanpa bergantung pada aplikasi.
+## 10.1 Status Integrasi
 
-## 10.1 Alert States
+Handler command sudah diimplementasikan di
+`src/communications/commands/command.cpp`, tetapi **belum dipanggil** dari
+`main.cpp` atau transport lain.
 
-```text
-NORMAL
-    → Buzzer OFF
+`commandsBegin()` belum dipanggil. `commandsProcess()` belum memiliki caller,
+sehingga command belum dapat diterima perangkat pada runtime.
 
-WARNING
-    → Warning pattern
+## 10.2 Format Request
 
-EMERGENCY
-    → Emergency pattern
+```json
+{
+  "command": "SET_GEOFENCE",
+  "command_id": "cmd-001",
+  "device_uid": "HG-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX",
+  "payload": {}
+}
 ```
 
-## 10.2 Design Principle
+## 10.3 Command yang Didukung
 
-Buzzer tidak menentukan kondisi sistem.
+| Command | Payload | Efek |
+| ------- | ------- | ---- |
+| `SET_GEOFENCE` | `latitude`, `longitude`, `radius_meters`, `enabled` | Simpan dan terapkan geofence |
+| `ENABLE_GEOFENCE` | — | Aktifkan geofence |
+| `DISABLE_GEOFENCE` | — | Nonaktifkan geofence |
+| `ENABLE_ALARM` | — | Aktifkan alarm/buzzer |
+| `DISABLE_ALARM` | — | Nonaktifkan alarm/buzzer |
+| `SET_TRACKING` | `enabled` | Simpan status tracking |
 
-Buzzer hanya menerima perintah dari application/service layer.
+## 10.4 Validasi
 
-```text
-System State
-     │
-     ▼
-Alert Manager
-     │
-     ▼
-Buzzer Driver
+Handler memeriksa:
+
+* JSON dapat di-parse;
+* `command_id` dan `device_uid` tidak kosong;
+* `device_uid` sama dengan UID perangkat;
+* payload SET_GEOFENCE memiliki tipe data yang benar;
+* latitude antara -90..90;
+* longitude antara -180..180;
+* radius > 0 dan <= 100000;
+* payload SET_TRACKING memiliki boolean `enabled`.
+
+## 10.5 Response ACK
+
+```json
+{
+  "device_uid": "HG-...",
+  "command_id": "cmd-001",
+  "status": "success",
+  "message": "Geofence configuration updated"
+}
 ```
+
+Status yang dipakai: `success` atau `failed`.
+
+Jika JSON gagal di-parse atau buffer ACK tidak cukup, fungsi mengembalikan
+`false` tanpa ACK.
+
+## 10.6 Batasan
+
+* Belum ada autentikasi token/HMAC.
+* Belum ada timestamp, nonce, atau replay protection.
+* Belum ada audit log command.
+* Belum ada deduplikasi `command_id`.
+* UID mismatch mengembalikan UID perangkat saat ini di ACK.
+* `SET_TRACKING` belum memengaruhi pengiriman lokasi.
+* Penyimpanan config dan penerapan runtime belum sepenuhnya transaksional.
 
 ---
 
-# 11. Crash Detection System
+# 11. Communication Subsystem
 
-Crash detection dilakukan oleh ESP32 berdasarkan data MPU6050.
+## 11.1 WiFi
 
-## 11.1 Detection Concept
+Konfigurasi WiFi berasal dari `include/config/app_config.h`, yang dapat
+di-override oleh `include/config/secrets.h`.
 
-Sistem tidak menggunakan satu nilai sensor sebagai keputusan langsung.
-
-```text
-Accelerometer
-      │
-      ├──────────────┐
-      │              │
-Gyroscope            │
-      │              │
-      └──────┬───────┘
-             ▼
-       Data Analysis
-             │
-             ▼
-      Crash Candidate
-             │
-             ▼
-         Validation
-             │
-        ┌────┴────┐
-        │         │
-      FALSE      TRUE
-        │         │
-        ▼         ▼
-      NORMAL   EMERGENCY
+```cpp
+#define HELM_GUARD_WIFI_SSID "..."
+#define HELM_GUARD_WIFI_PASSWORD "..."
 ```
 
-## 11.2 Detection Parameters
+Perilaku:
 
-Parameter yang dapat digunakan:
+* mode `WIFI_STA`;
+* timeout koneksi 15 detik;
+* status koneksi dicek sebelum mengirim;
+* jika terputus, API mencoba reconnect.
 
-* acceleration magnitude;
-* gyro magnitude;
-* perubahan orientasi;
-* durasi kejadian;
-* pola gerakan;
-* konteks kecepatan GPS jika tersedia.
+WiFi dan API URL adalah konfigurasi compile-time, bukan disimpan di NVS.
+Perubahan memerlukan build dan flash ulang.
 
-Threshold belum ditetapkan secara final.
-
-Threshold akan ditentukan berdasarkan hasil pengujian data sensor nyata.
-
----
-
-# 12. Device State Machine
-
-State utama perangkat:
-
-```text
-NORMAL
-WARNING
-EMERGENCY
-OFFLINE
-```
-
-## 12.1 State Diagram
-
-```text
-                  ┌─────────┐
-                  │ NORMAL  │
-                  └────┬────┘
-                       │
-              Impact Detected
-                       │
-                       ▼
-             ┌─────────────────┐
-             │ CRASH CANDIDATE │
-             └────────┬────────┘
-                      │
-                  Validation
-                 ┌────┴────┐
-                 │         │
-              Cancel     Valid
-                 │         │
-                 ▼         ▼
-              NORMAL    EMERGENCY
-                            ▲
-                            │
-                       SOS Button
-```
-
-GPS/WiFi failure dapat menghasilkan kondisi:
-
-```text
-OFFLINE
-```
-
-namun emergency state tetap memiliki prioritas lebih tinggi daripada kondisi konektivitas biasa.
-
----
-
-# 13. Emergency Handling
-
-Emergency dapat berasal dari:
-
-```text
-CRASH
-SOS
-```
-
-## 13.1 Emergency Flow
-
-```text
-TRIGGER
-   │
-   ▼
-EMERGENCY
-   │
-   ├── Obtain GPS
-   │
-   ├── Build Event
-   │
-   ├── Local Alert
-   │
-   ├── Send API
-   │
-   └── Continue Location Update
-```
-
-## 13.2 Emergency Event Lifecycle
-
-```text
-TRIGGERED
-    ↓
-SENT
-    ↓
-RECEIVED
-    ↓
-NOTIFIED
-    ↓
-ACKNOWLEDGED
-```
-
-Status tersebut dikelola oleh backend, sedangkan ESP32 bertanggung jawab terutama terhadap tahap trigger dan pengiriman data.
-
----
-
-# 14. Data Processing
-
-Data mentah dari sensor tidak langsung dikirim ke backend.
-
-## 14.1 GPS
-
-```text
-Raw NMEA
-   ↓
-Parser
-   ↓
-Structured GPS Data
-   ↓
-JSON
-```
-
-## 14.2 MPU6050
-
-```text
-Raw Sensor Data
-   ↓
-Processing
-   ↓
-Acceleration / Gyro Parameters
-   ↓
-Crash Detection
-```
-
-## 14.3 Principle
-
-```text
-Raw Data
-   ↓
-Processing
-   ↓
-Meaningful Data
-   ↓
-Communication
-```
-
-ESP32 menjadi tempat utama untuk melakukan preprocessing dan keputusan real-time.
-
----
-
-# 15. IoT Communication
-
-Komunikasi awal menggunakan:
+## 11.2 HTTP API
 
 ```text
 ESP32
@@ -775,484 +650,346 @@ ESP32
 WiFi
   │
   ▼
-Internet
+HTTPClient
   │
   ▼
-HTTPS
-  │
-  ▼
-Backend API
+POST HELM_GUARD_API_URL
 ```
 
-## 15.1 Communication Responsibility
+Karakteristik:
 
-ESP32 bertanggung jawab terhadap:
+* `Content-Type: application/json`;
+* timeout HTTP 10 detik;
+* mengirim payload lokasi;
+* mencatat HTTP status dan response body ke Serial;
+* dianggap sukses jika status 2xx.
 
-* koneksi WiFi;
-* connection retry;
-* pembuatan payload;
-* HTTP request;
-* response handling;
-* error handling.
+Belum ada:
 
-Backend bertanggung jawab terhadap:
+* authentication header;
+* retry dengan backoff;
+* queue offline;
+* HTTPS certificate handling;
+* pengiriman emergency event.
 
-* authentication;
-* validation;
-* business logic;
-* database;
-* notification;
-* event management.
+## 11.3 Blocking Behavior
+
+`wifiBegin()` dan `apiSendLocation()` masih blocking. Saat koneksi atau HTTP
+request berlangsung, pembacaan GPS dan update buzzer berhenti sementara.
+Untuk MVP ini diterima, tetapi perlu diperbaiki sebelum fitur emergency
+ditambahkan.
 
 ---
 
-# 16. Device → API Contract
+# 12. Device → API Contract
 
-JSON digunakan sebagai format komunikasi antara ESP32 dan API.
+> Contract backend masih dibahas dengan tim backend. Bagian ini mencatat
+> payload yang **saat ini dihasilkan firmware**, bukan kontrak final.
+> Dokumen handoff untuk backend/Android ada di
+> [`docs/INTEGRATION.md`](docs/INTEGRATION.md).
 
-## 16.1 Location Payload
+## 12.1 Location Payload
+
+Saat GPS fix:
 
 ```json
 {
-  "device_id": "HG-001",
   "gps_fix": true,
+  "device_id": "HG-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX",
   "latitude": -7.123456,
   "longitude": 110.123456,
-  "speed": 42.5,
   "altitude": 450.2,
   "satellites": 9,
-  "hdop": 1.2
+  "speed": 42.5
 }
 ```
 
-## 16.2 Emergency Payload
+Saat tidak ada fix, firmware tidak memanggil endpoint lokasi. Status
+`gps_fix: false` tetap dapat dibentuk oleh `gpsGetJson()`, tetapi alur
+`apiSendLocation()` melewatkan pengiriman jika fix tidak valid.
 
-```json
-{
-  "device_id": "HG-001",
-  "event_type": "CRASH",
-  "timestamp": "2026-10-07T15:00:00Z",
-  "latitude": -7.123456,
-  "longitude": 110.123456,
-  "speed": 42.5,
-  "satellites": 9
-}
-```
+## 12.2 Field yang Tidak Ada
 
-## 16.3 Communication Architecture
+Payload saat ini tidak memuat:
+
+* timestamp;
+* HDOP;
+* event type;
+* emergency status;
+* command ACK.
+
+## 12.3 Endpoint Default
 
 ```text
-ESP32
-  │
-  │ JSON
-  ▼
-API
-  │
-  ├── Authenticate
-  ├── Validate
-  ├── Process
-  └── Store
-        │
-        ▼
-    Database
+http://127.0.0.1:3000/api/locations
 ```
 
-ESP32 tidak melakukan koneksi langsung ke database.
+Nilai ini hanya default di `app_config.h`. Untuk perangkat nyata, URL harus
+diarahkan ke IP LAN server atau domain backend melalui `secrets.h`.
 
 ---
 
-# 17. Power Management
+# 13. Error Handling & Fail-Safe
 
-Power management diperlukan karena perangkat akan digunakan sebagai perangkat mobile.
+| Kondisi | Perilaku Saat Ini | Gap |
+| ------- | ----------------- | --- |
+| Identity NVS gagal | `setup()` berhenti | Tidak ada indikator hardware |
+| Config NVS gagal | `setup()` berhenti | Tidak ada fallback runtime |
+| GPS belum fix | Buzzer OFF, API skip | Tidak ada status LED |
+| GPS hilang setelah fix | Fix dianggap invalid setelah 2 detik | Buzzer langsung OFF |
+| WiFi gagal saat boot | `apiBegin()` gagal diam-diam | Tidak ada retry periodik selain saat kirim |
+| WiFi putus saat kirim | Coba reconnect sekali | Tidak ada backoff |
+| HTTP gagal | Log error | Tidak ada retry/queue |
+| Geofence invalid | Tidak update; status lama | Tidak ada alarm konfigurasi |
+| Command invalid | ACK failed | Caller belum terintegrasi |
+| Command parser error | Return false tanpa ACK | Caller tidak bisa membedakan penyebab |
 
-## 17.1 Power Components
-
-```text
-Battery
-   │
-   ▼
-Power System
-   │
-   ▼
-ESP32
-   ├── GPS
-   ├── MPU6050
-   ├── Buzzer
-   └── Communication
-```
-
-## 17.2 Future Considerations
-
-* battery level monitoring;
-* low battery warning;
-* charging status;
-* power optimization;
-* sleep mode;
-* sensor duty cycle;
-* WiFi power consumption.
-
-Power architecture final ditentukan setelah jenis baterai dan charging circuit ditetapkan.
+Prinsip fail-safe yang sudah diterapkan: data GPS tidak valid tidak dianggap
+sebagai koordinat `0,0`, dan status fix dicek sebelum geofence/API.
 
 ---
 
-# 18. Error Handling & Fail-Safe
+# 14. Testing
 
-Karena Helm Guard merupakan sistem emergency, kegagalan komponen harus ditangani secara eksplisit.
+## 14.1 Status Saat Ini
 
-## 18.1 GPS Failure
+Belum ada automated test di repository. Build firmware dapat diverifikasi
+dengan:
 
-```text
-GPS unavailable
-     ↓
-gps_fix = false
-     ↓
-Continue system operation
+```bash
+pio run
 ```
 
-Emergency tetap dapat dipicu meskipun GPS belum mendapatkan fix.
+Build terakhir pada dokumen ini: **SUCCESS** (ESP32 Dev Module).
 
-## 18.2 WiFi Failure
+## 14.2 Manual Test yang Relevan
 
-```text
-WiFi disconnected
-      ↓
-Reconnect
-      ↓
-Retry
-```
+### GPS
 
-Data emergency yang gagal dikirim dapat dirancang untuk masuk ke queue lokal pada tahap pengembangan berikutnya.
+* UART menerima NMEA;
+* `gpsHasFix()` berubah menjadi true setelah fix;
+* latitude/longitude/satellites tampil di Serial;
+* saat GPS dicabut, status kembali `NO FIX`.
 
-## 18.3 API Failure
+### Identity
 
-```text
-HTTP Request
-     ↓
-Failed
-     ↓
-Retry
-```
+* Boot pertama tanpa UID di NVS → UID dibuat dan disimpan;
+* Boot berikutnya → UID sama;
+* Pre-provisioned UID berbeda → NVS diganti;
+* Restart → UID tetap.
 
-Jumlah retry dan strategi queue akan ditentukan pada implementasi communication layer.
+### Config
 
-## 18.4 Sensor Failure
+* Tanpa config tersimpan → default dimuat;
+* Simpan config → restart → nilai tetap;
+* Config invalid → default dimuat ulang;
+* `deviceConfigReset()` mengembalikan default.
 
-Firmware harus dapat mengetahui kondisi sensor yang tidak tersedia atau tidak merespons.
+### Geofence
 
-Contoh:
+* Titik di dalam radius → INSIDE, buzzer OFF;
+* Titik di luar radius → OUTSIDE, buzzer ON;
+* Geofence disabled → tidak ada alarm;
+* GPS tidak fix → geofence tidak dihitung.
 
-```text
-MPU6050 unavailable
-       ↓
-Crash detection unavailable
-       ↓
-System status degraded
-```
+### WiFi / API
 
-Sistem tidak boleh menganggap sensor yang gagal sebagai sensor normal.
+* SSID/password benar → terhubung dan mendapat IP;
+* SSID kosong → log `Wi-Fi is not configured`;
+* API hidup → HTTP 2xx;
+* API mati → error tercatat, firmware tetap berjalan.
+
+### Command
+
+* Command valid → ACK success;
+* UID berbeda → ACK failed;
+* Payload geofence di luar range → ACK failed;
+* Command tidak dikenal → ACK failed;
+* Buffer ACK kecil → return false.
+
+## 14.3 Test yang Belum Ada
+
+* unit test untuk validasi config;
+* unit test untuk haversine/geofence;
+* unit test untuk command handler;
+* integration test otomatis;
+* long-duration test;
+* hardware-in-the-loop test.
 
 ---
 
-# 19. Firmware Testing
+# 15. Known Limitations
 
-Testing dilakukan secara bertahap.
+Daftar ini adalah gap nyata antara firmware dan konsep awal Helm Guard:
 
-## 19.1 Driver Test
-
-```text
-GPS
- ├── UART test
- ├── NMEA test
- └── Fix test
-
-MPU6050
- ├── I2C detection
- ├── Accelerometer test
- └── Gyroscope test
-
-Button
- └── Press / release test
-
-Buzzer
- └── Pattern test
-```
-
-## 19.2 Integration Test
-
-```text
-GPS + ESP32
-MPU6050 + ESP32
-SOS + ESP32
-Buzzer + ESP32
-WiFi + ESP32
-ESP32 + API
-```
-
-## 19.3 System Test
-
-Skenario utama:
-
-### Scenario 1 — Normal
-
-```text
-Device ON
-    ↓
-Sensors active
-    ↓
-GPS available
-    ↓
-NORMAL
-```
-
-### Scenario 2 — GPS Searching
-
-```text
-GPS data received
-    ↓
-No valid fix
-    ↓
-System continues
-```
-
-### Scenario 3 — SOS
-
-```text
-SOS pressed
-    ↓
-Emergency
-    ↓
-GPS location
-    ↓
-JSON
-    ↓
-API
-```
-
-### Scenario 4 — Crash
-
-```text
-Impact
-   ↓
-Crash Candidate
-   ↓
-Validation
-   ↓
-Emergency
-   ↓
-API
-```
-
-### Scenario 5 — Network Failure
-
-```text
-Emergency
-   ↓
-WiFi unavailable
-   ↓
-Retry / queue strategy
-```
+1. MPU6050 tidak digunakan dan tidak ada driver IMU.
+2. Tidak ada SOS button.
+3. Tidak ada crash detection.
+4. Tidak ada state machine `NORMAL / WARNING / EMERGENCY / OFFLINE`.
+5. Tidak ada emergency event maupun emergency payload.
+6. Command handler belum dipanggil dari `main.cpp`.
+7. `main.cpp` masih menerapkan geofence uji hardcoded setiap boot.
+8. `alarmEnabled` belum diterapkan ke buzzer saat boot.
+9. `trackingEnabled` belum menghentikan pengiriman lokasi.
+10. HTTP dan WiFi masih blocking.
+11. Belum ada autentikasi command dan API.
+12. Belum ada retry/queue untuk pengiriman yang gagal.
+13. Belum ada automated test.
+14. Belum ada power management/battery monitoring.
+15. Penulisan config NVS belum atomik penuh.
+16. Geofence belum memiliki hysteresis.
+17. Kontrak backend belum final.
 
 ---
 
-# 20. Development Roadmap
-
-Pengembangan embedded system dilakukan secara bertahap agar setiap bagian dapat diuji sebelum digabungkan.
+# 16. Development Roadmap
 
 ## Phase 1 — GPS
 
 **Status: COMPLETED**
 
-* UART communication
-* NMEA reception
-* TinyGPSPlus parsing
-* GPS fix detection
-* latitude / longitude
-* satellite count
-* altitude
-* speed
-* GPS status indicator
-
----
+* UART2 9600;
+* NMEA via TinyGPSPlus;
+* fix detection;
+* latitude, longitude, altitude, satellites, speed.
 
 ## Phase 2 — Firmware Modularization
 
-**Status: CURRENT**
+**Status: COMPLETED**
+
+* driver GPS dipisahkan;
+* driver buzzer dipisahkan;
+* modul geofence, identity, config, dan communication dibuat.
+
+## Phase 3 — Device Identity
+
+**Status: COMPLETED**
+
+* UID UUID v4;
+* penyimpanan NVS;
+* pre-provisioned UID;
+* penggunaan UID di payload API.
+
+## Phase 4 — Device Configuration
+
+**Status: COMPLETED**
+
+* config geofence/alarm/tracking di NVS;
+* validasi config;
+* load/save/reset.
+
+## Phase 5 — Geofence & Buzzer
+
+**Status: COMPLETED**
+
+* haversine;
+* status inside/outside;
+* buzzer lokal;
+* enable/disable alarm.
+
+## Phase 6 — WiFi, JSON, API
+
+**Status: COMPLETED (MVP)**
+
+* WiFi STA;
+* JSON lokasi;
+* HTTP POST berkala.
+
+## Phase 7 — Command Handler
+
+**Status: PARTIAL**
+
+* parser dan handler tersedia;
+* command yang didukung sudah didefinisikan;
+* transport dan integrasi ke `main.cpp` belum ada.
+
+## Phase 8 — Command Integration & Hardening
+
+**Status: NEXT**
 
 Target:
 
-```text
-src/
-├── main.cpp
-└── drivers/
-    └── gps/
-        ├── gps.cpp
-        └── gps.h
-```
+* hubungkan command ke transport (Serial/HTTP/queue);
+* panggil `commandsBegin()` dan `commandsProcess()`;
+* terapkan `alarmEnabled` dan `trackingEnabled` saat boot/runtime;
+* hapus geofence uji hardcoded;
+* tambahkan autentikasi command;
+* tambahkan unit test.
 
-Tujuan:
+## Phase 9 — Communication Reliability
 
-* memisahkan GPS driver;
-* membuat `main.cpp` sederhana;
-* membangun pola modular untuk sensor berikutnya.
+**Status: PLANNED**
 
----
+* non-blocking HTTP;
+* retry/backoff;
+* queue offline;
+* kontrak backend final;
+* HTTPS.
 
-## Phase 3 — MPU6050
+## Phase 10 — Crash Detection & Emergency
 
-Target:
+**Status: PLANNED / NOT IMPLEMENTED**
 
-* I2C communication;
-* sensor detection;
-* accelerometer reading;
-* gyroscope reading;
-* serial data logging;
-* memahami karakteristik gerakan perangkat.
-
-Belum menentukan threshold crash sebelum data nyata tersedia.
-
----
-
-## Phase 4 — Crash Detection
-
-Target:
-
-* acceleration magnitude;
-* gyro magnitude;
-* orientation change;
-* temporal analysis;
-* crash candidate;
-* validation;
-* false-positive reduction.
-
----
-
-## Phase 5 — Local Emergency
-
-Target:
-
+* MPU6050 driver;
+* acceleration/gyro processing;
+* crash candidate + validation;
 * SOS button;
-* buzzer;
-* emergency state;
-* local feedback;
-* emergency manager.
+* emergency state machine;
+* emergency payload;
+* local alert patterns.
+
+Fitur pada phase ini **tidak boleh** dianggap tersedia sampai kode dan
+pengujian hardware benar-benar ada.
+
+## Phase 11 — Power & Field Testing
+
+**Status: PLANNED**
+
+* battery monitoring;
+* power optimization;
+* long-duration test;
+* false-positive/false-negative analysis untuk crash detection.
 
 ---
 
-## Phase 6 — WiFi Communication
+# 17. Embedded System Design Principles
 
-Target:
-
-* WiFi initialization;
-* connection monitoring;
-* reconnect;
-* connection status.
-
----
-
-## Phase 7 — JSON Communication
-
-Target:
-
-```text
-Sensor Data
-    ↓
-Structured Data
-    ↓
-JSON Payload
-```
-
----
-
-## Phase 8 — API Integration
-
-Target:
-
-```text
-ESP32
- ↓
-HTTPS
- ↓
-API
-```
-
-Meliputi:
-
-* authentication;
-* location endpoint;
-* emergency endpoint;
-* HTTP response handling;
-* retry.
-
----
-
-## Phase 9 — Full Emergency System
-
-Menggabungkan:
-
-```text
-MPU6050
-    +
-SOS
-    +
-GPS
-    +
-Buzzer
-    +
-WiFi
-    +
-API
-```
-
-Menjadi satu emergency flow.
-
----
-
-## Phase 10 — System Testing & Optimization
-
-Meliputi:
-
-* crash detection testing;
-* GPS reliability;
-* WiFi reliability;
-* API reliability;
-* power consumption;
-* false positive analysis;
-* recovery after failure;
-* long-duration testing.
-
----
-
-# Embedded System Design Principles
-
-Helm Guard mengikuti beberapa prinsip utama:
+Prinsip yang relevan dengan firmware saat ini:
 
 ### 1. Separation of Concerns
 
 ```text
 Driver
   ↓
-Service
-  ↓
-Application
+Domain / Config
   ↓
 Communication
+  ↓
+Application (main)
 ```
 
 ### 2. Hardware Independence
 
-Logic crash detection tidak boleh bergantung langsung pada implementasi register sensor.
+Logika geofence dan config tidak membaca register sensor secara langsung.
+Driver GPS/buzzer menjadi batas hardware.
 
-### 3. Non-Blocking Firmware
+### 3. Interval Berbasis `millis()`
 
-Firmware menggunakan pendekatan asynchronous/non-blocking dengan `millis()` dan state machine daripada `delay()` untuk proses utama.
+Status dan pengiriman lokasi memakai `millis()`, bukan `delay()` panjang,
+kecuali `delay(2)` kecil di akhir loop.
 
-### 4. Fail-Safe
+### 4. Fail-Safe Dasar
 
-Kegagalan satu komponen tidak boleh menyebabkan seluruh sistem berhenti tanpa status yang jelas.
+* GPS tanpa fix tidak dianggap posisi valid;
+* koordinat tidak valid ditolak;
+* config invalid dikembalikan ke default;
+* API gagal tidak menghentikan loop.
 
 ### 5. Data Validation
 
-Data sensor harus diproses dan divalidasi sebelum dikirim keluar perangkat.
+* koordinat, radius, dan payload command divalidasi;
+* identity divalidasi sebelum disimpan;
+* API hanya menerima data saat GPS fix.
 
 ### 6. API Boundary
 
@@ -1264,6 +1001,6 @@ ESP32 → API → Backend → Database
 
 ### 7. Incremental Development
 
-Setiap subsystem harus diuji secara independen sebelum digabungkan menjadi sistem penuh.
-
----
+Fitur yang belum ada (MPU6050, SOS, crash detection, emergency state) tetap
+dipisahkan sebagai roadmap dan tidak dicampur dengan spesifikasi firmware
+saat ini.
