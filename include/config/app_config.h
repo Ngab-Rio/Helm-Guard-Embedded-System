@@ -34,4 +34,17 @@
 #define HELM_GUARD_WIFI_TIMEOUT_MS 15000UL
 #define HELM_GUARD_HTTP_TIMEOUT_MS 10000
 
+// Mode demo: kirim koordinat simulasi saat GPS belum fix (default mati).
+#ifndef HELM_GUARD_DEMO_FALLBACK
+#define HELM_GUARD_DEMO_FALLBACK 0
+#endif
+
+#ifndef HELM_GUARD_DEMO_LATITUDE
+#define HELM_GUARD_DEMO_LATITUDE -7.763794
+#endif
+
+#ifndef HELM_GUARD_DEMO_LONGITUDE
+#define HELM_GUARD_DEMO_LONGITUDE 110.358845
+#endif
+
 #endif
